@@ -46,7 +46,12 @@ python3 -B -m app.program.http signer --db exhibition.sqlite --source http://127
 | 展务 `POST /device/reopen`、`POST /device/readability` | 传 `screen`，后者另传布尔 `readable`。重开后等待一次新的出画确认。暂不可读期间可以确认出画。 |
 | 展务或观察 `GET /observe?screen=A` | `sample` 载明当前实际出画的展次、屏、稿版、画面、图件、矩形和任次。无当前可读样本时为 null。 |
 | 签发 `POST /capture`、`GET /capture/status?capture=C1` | POST 传 `capture`、`left`、`right`，两屏有序且不同。`state` 为 `pending` 或 `issued`。待核时 `artifact` 为 null，已签 POST 返回原签件对象，GET 状态中的 `artifact` 为签件号。 |
+| 展务 `POST /viewing/start`、`POST /viewing/finish` | 代看单。开单传 `viewing`、`session`、`revision`、`picture`，结单只传 `viewing`。同一时间只办一张，改开单参数返回 409。 |
+| 观察或展务 `GET /viewing/evidence?viewing=V1` | 只读返回该单的边界与逐段实显依据；在办单 `end` 为 null、`segments` 为空，未知代看号返回 404。 |
+| 签发 `POST /viewing/issue` | 传 `viewing`。结单证据未核到时 HTTP 200、`state` 为 `pending`、`artifact` 为 null；签出后 `state` 为 `issued`，原号复领取回同一份签件。 |
 | 展务 `POST /close` | 传 `session`。返回固定闭场号和该展次截至交割时的有序签件号。闭场后的展次拒绝新的切页和签件，已派发动作的原确认仍可核回或办理。 |
 | 签发 `GET /retrieve?number=...` | 签件号返回固定签件和两侧原图，闭场号返回固定清单。 |
 
 签件依赖本轮在同一展次取得的实际共显证据。派发之后、实际确认之前，观察仍报告原画。屏内任次按实际新确认顺序增长。重开保留历史任次，跨两屏的取证无需比较设备时钟。待核可以原号同参重办，复投已签取证号直接返回原件。相同取证号换屏或交换左右顺序均冲突。业务状态冲突返回 409，未知记录返回 404，输入或业务校验失败返回 422，缺少请求字段和无效 JSON 请求返回 400。
+
+代看单保护登记展次的两屏：开单要求至少一屏正在实显指定稿版的指定画面，派发未确认、旧出画回执复领以及同图异稿都不算接住。代看期间，一次首次出画或清屏重开若会让两屏同时失去该稿页，返回 409 且保留原屏面与原执，另一屏实际接住后原动作可照原号重试；暂不可读不改变实际屏面。结单解除保护，签发端只经只读观察端核对 `viewing/evidence`，取不到可核对的结单依据时返回 `pending`。签件的 `segments` 给出从开单到结单无间断、边界衔接的实显链，逐段含屏号、实显任次、原动作、稿版、画面和原图出处；两屏之后都换走仍可签出。普通对照件、闭场目录与 `retrieve` 查领不受影响。

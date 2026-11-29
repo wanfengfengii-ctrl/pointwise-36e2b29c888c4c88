@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 
+from app.viewing.faces import guard_reopen
+from app.viewing.ledger import append_entry
+
 
 @dataclass(frozen=True)
 class DeviceSession:
@@ -23,12 +26,14 @@ def read_device_state(db, screen):
 def reopen_device(db, screen):
     with db:
         db.execute('BEGIN IMMEDIATE')
+        guard_reopen(db, screen)
         db.execute(
             '''INSERT INTO devices(screen, epoch, readable, sequence) VALUES (?, 2, 1, 0)
                ON CONFLICT(screen) DO UPDATE SET epoch = devices.epoch + 1,
                  readable = 1, current_action = NULL''',
             (screen,),
         )
+        append_entry(db, 'reopen', screen, None)
         return read_device_state(db, screen)
 
 

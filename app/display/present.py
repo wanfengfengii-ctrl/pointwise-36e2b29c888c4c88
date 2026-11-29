@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass
 from app.display.accept import accept_confirmation
 from app.display.device import read_device_state
 from app.display.receipts import PresentationReceipt, get_receipt, save_receipt
+from app.viewing.faces import guard_presentation
+from app.viewing.ledger import append_entry
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ def present(program_db, device_db, screen, action):
             return get_receipt(device_db, screen, action)
         except LookupError:
             pass
+        guard_presentation(device_db, screen, target)
         state = read_device_state(device_db, screen)
         actual = Presentation(
             screen, target.session, target.revision, target.picture, target.artwork,
@@ -40,6 +43,7 @@ def present(program_db, device_db, screen, action):
                  current_action = excluded.current_action''',
             (screen, state.epoch, int(state.readable), actual.occurrence, action),
         )
+        append_entry(device_db, 'present', screen, action)
         return receipt
 
 

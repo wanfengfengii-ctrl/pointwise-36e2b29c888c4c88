@@ -26,6 +26,9 @@ from app.program.playlist import list_plan, plan
 from app.program.session import (
     Conflict, get_session, identifier, open_session, register_session, screen_registered,
 )
+from app.viewing.evidence import build_evidence
+from app.viewing.issue import issue_viewing
+from app.viewing.orders import finish_viewing, start_viewing
 
 
 _PROGRAM_SCHEMA = '''
@@ -68,6 +71,9 @@ CREATE TABLE IF NOT EXISTS closeouts (
     number TEXT PRIMARY KEY, session TEXT NOT NULL UNIQUE REFERENCES sessions(session),
     signatures TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS viewing_artifacts (
+    viewing TEXT PRIMARY KEY, artifact TEXT NOT NULL
+);
 '''
 
 _DISPLAY_SCHEMA = '''
@@ -78,6 +84,15 @@ CREATE TABLE IF NOT EXISTS receipts (
 CREATE TABLE IF NOT EXISTS devices (
     screen TEXT PRIMARY KEY, epoch INTEGER NOT NULL, readable INTEGER NOT NULL,
     sequence INTEGER NOT NULL, current_action TEXT REFERENCES receipts(action)
+);
+CREATE TABLE IF NOT EXISTS screen_ledger (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind IN ('present', 'reopen', 'viewing_start', 'viewing_finish')),
+    screen TEXT NOT NULL, action TEXT
+);
+CREATE TABLE IF NOT EXISTS viewing_orders (
+    viewing TEXT PRIMARY KEY, session TEXT NOT NULL, revision INTEGER NOT NULL,
+    picture TEXT NOT NULL, screens TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER
 );
 '''
 
@@ -191,6 +206,8 @@ def _signer_route(db, source, method, path, fields):
             return 200, capture(db, source, fields['capture'], fields['left'], fields['right'])
         case 'GET', '/capture/status':
             return 200, get_capture(db, identifier(fields['capture']))
+        case 'POST', '/viewing/issue':
+            return 200, issue_viewing(db, source, fields['viewing'])
         case 'GET', '/retrieve':
             return 200, retrieve(db, identifier(fields['number']))
     raise LookupError('unknown_route')
@@ -217,6 +234,13 @@ class _ExhibitionServer(ThreadingHTTPServer):
             if self.observation_gate is not None:
                 self.observation_gate('after', screen)
             return 200, {'sample': sample}
+        if (method, path) == ('GET', '/viewing/evidence') and self.role in {'control', 'observer'}:
+            viewing = identifier(fields['viewing'])
+            with closing(_connect(self.display_path)) as db:
+                try:
+                    return 200, build_evidence(db, viewing)
+                except ValueError as error:
+                    raise LookupError(str(error)) from error
         if self.role == 'observer':
             raise LookupError('unknown_route')
         with closing(_connect(self.db_path)) as db:
@@ -224,6 +248,14 @@ class _ExhibitionServer(ThreadingHTTPServer):
                 return _signer_route(db, self.source, method, path, fields)
             if path in {'/artwork', '/draft', '/proof', '/publish', '/revision'}:
                 return _edition_route(db, method, path, fields)
+            if path in {'/viewing/start', '/viewing/finish'}:
+                with closing(_connect(self.display_path)) as device_db:
+                    if path == '/viewing/start':
+                        return 200, start_viewing(
+                            db, device_db, fields['viewing'], fields['session'],
+                            fields['revision'], fields['picture'],
+                        )
+                    return 200, finish_viewing(device_db, identifier(fields['viewing']))
             if path in {'/present', '/receipt', '/device/reopen', '/device/readability'}:
                 with closing(_connect(self.display_path)) as device_db:
                     return _display_route(db, device_db, method, path, fields)
